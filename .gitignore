@@ -6,3 +6,6 @@ __pycache__/
 data/
 models/
 .agent/
+.uv-cache/
+.pytest_cache/
+.ruff_cache/
