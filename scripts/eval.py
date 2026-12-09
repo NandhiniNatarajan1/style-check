@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from style_check.checks import MIN_SIDE_PIXELS, check_file
+from style_check.checks import MIN_SIDE_PIXELS, UnreadableImageError, check_file
 from style_check.synth import make_image
 
 SIZES = (256, MIN_SIDE_PIXELS - 1, MIN_SIDE_PIXELS, 2048)
@@ -47,8 +47,13 @@ def main() -> int:
         broken = Path(folder) / "broken.jpg"
         broken.write_bytes(b"not an image")
         total += 1
-        if [v.name for v in check_file(broken)] != ["readable"]:
-            wrong.append("broken.jpg: expected a single failed 'readable' verdict")
+        raised = False
+        try:
+            check_file(broken)
+        except UnreadableImageError:
+            raised = True
+        if not raised:
+            wrong.append("broken.jpg: expected UnreadableImageError")
     print(f"eval: {total - len(wrong)}/{total} correct")
     for line in wrong:
         print(f"  WRONG {line}")
