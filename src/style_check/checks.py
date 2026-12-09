@@ -1,0 +1,46 @@
+"""Rule checks for one illustration file: size, color profile, location data."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, UnidentifiedImageError
+
+MIN_SIDE_PIXELS = 1024
+GPS_IFD = 0x8825
+
+
+@dataclass(frozen=True)
+class Verdict:
+    name: str
+    passed: bool
+    detail: str
+
+
+def check_resolution(image: Image.Image, min_side: int = MIN_SIDE_PIXELS) -> Verdict:
+    side = min(image.size)
+    return Verdict("resolution", side >= min_side, f"shortest side {side}px, need {min_side}px")
+
+
+def check_color_profile(image: Image.Image) -> Verdict:
+    has_profile = bool(image.info.get("icc_profile"))
+    return Verdict(
+        "color_profile", has_profile, "embedded ICC profile" if has_profile else "no ICC profile"
+    )
+
+
+def check_no_location(image: Image.Image) -> Verdict:
+    gps = image.getexif().get_ifd(GPS_IFD)
+    clean = len(gps) == 0
+    return Verdict("location_stripped", clean, "no GPS data" if clean else "GPS data present")
+
+
+def check_file(path: Path) -> list[Verdict]:
+    """Run every check. An unreadable file is a failed verdict, never a crash."""
+    try:
+        with Image.open(path) as image:
+            image.load()
+            return [check_resolution(image), check_color_profile(image), check_no_location(image)]
+    except (OSError, UnidentifiedImageError, ValueError) as error:
+        return [Verdict("readable", False, f"cannot read image: {type(error).__name__}")]

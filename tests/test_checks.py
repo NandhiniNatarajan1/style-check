@@ -1,0 +1,49 @@
+from pathlib import Path
+
+import pytest
+
+from style_check.checks import check_file
+from style_check.synth import make_image
+
+
+def verdicts(tmp_path: Path, size: int, icc: bool, gps: bool) -> dict[str, bool]:
+    path = tmp_path / "x.jpg"
+    path.write_bytes(make_image(size, icc, gps))
+    return {v.name: v.passed for v in check_file(path)}
+
+
+def test_a_good_image_passes_everything(tmp_path: Path) -> None:
+    assert verdicts(tmp_path, 1024, icc=True, gps=False) == {
+        "resolution": True,
+        "color_profile": True,
+        "location_stripped": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "failing"),
+    [
+        ((1023, True, False), "resolution"),
+        ((1024, False, False), "color_profile"),
+        ((1024, True, True), "location_stripped"),
+    ],
+)
+def test_each_rule_fails_on_its_own(
+    tmp_path: Path, kwargs: tuple[int, bool, bool], failing: str
+) -> None:
+    size, icc, gps = kwargs
+    result = verdicts(tmp_path, size, icc, gps)
+    assert [name for name, ok in result.items() if not ok] == [failing]
+
+
+def test_an_unreadable_file_is_a_failed_verdict_not_a_crash(tmp_path: Path) -> None:
+    path = tmp_path / "bad.jpg"
+    path.write_bytes(b"nope")
+    result = check_file(path)
+    assert [(v.name, v.passed) for v in result] == [("readable", False)]
+
+
+def test_location_is_detected_in_png_too(tmp_path: Path) -> None:
+    path = tmp_path / "x.png"
+    path.write_bytes(make_image(1024, True, True, "PNG"))
+    assert {v.name: v.passed for v in check_file(path)}["location_stripped"] is False
