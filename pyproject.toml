@@ -3,7 +3,7 @@ name = "style-check"
 version = "0.0.0"
 description = "Checks a folder of illustrations and scores how close a new one is to an approved style."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = []
 
 [dependency-groups]
@@ -18,17 +18,22 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "scripts"]
+addopts = "--strict-markers"
+xfail_strict = true
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 # E,F: pycodestyle and pyflakes. I: import order. B: likely bugs. UP: modern syntax.
-# PGH: blanket "noqa" and "type: ignore" comments are errors. RUF100: unused "noqa".
-select = ["E", "F", "I", "B", "UP", "PGH", "RUF100"]
+# PT: pytest style. PGH: blanket "noqa" and "type: ignore" comments are errors.
+# RUF100: unused "noqa". scripts/guard.py checks this list is not shrunk.
+select = ["E", "F", "I", "B", "UP", "PGH", "PT", "RUF100"]
 
 [tool.basedpyright]
-include = ["src", "tests"]
-typeCheckingMode = "basic"
+include = ["src", "tests", "scripts"]
+extraPaths = ["src", "scripts"]
+typeCheckingMode = "standard"
+reportUnnecessaryTypeIgnoreComment = true
