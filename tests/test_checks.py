@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from style_check.checks import check_file
+from style_check.checks import UnreadableImageError, check_file
 from style_check.synth import make_image
 
 
@@ -36,11 +36,11 @@ def test_each_rule_fails_on_its_own(
     assert [name for name, ok in result.items() if not ok] == [failing]
 
 
-def test_an_unreadable_file_is_a_failed_verdict_not_a_crash(tmp_path: Path) -> None:
+def test_an_unreadable_file_raises_a_clear_error(tmp_path: Path) -> None:
     path = tmp_path / "bad.jpg"
     path.write_bytes(b"nope")
-    result = check_file(path)
-    assert [(v.name, v.passed) for v in result] == [("readable", False)]
+    with pytest.raises(UnreadableImageError, match="bad.jpg"):
+        check_file(path)
 
 
 def test_location_is_detected_in_png_too(tmp_path: Path) -> None:

@@ -36,11 +36,15 @@ def check_no_location(image: Image.Image) -> Verdict:
     return Verdict("location_stripped", clean, "no GPS data" if clean else "GPS data present")
 
 
+class UnreadableImageError(Exception):
+    """The file is not an image this tool can read. Raised, never turned into a default."""
+
+
 def check_file(path: Path) -> list[Verdict]:
-    """Run every check. An unreadable file is a failed verdict, never a crash."""
+    """Run every check. An unreadable file raises UnreadableImageError."""
     try:
         with Image.open(path) as image:
             image.load()
             return [check_resolution(image), check_color_profile(image), check_no_location(image)]
     except (OSError, UnidentifiedImageError, ValueError) as error:
-        return [Verdict("readable", False, f"cannot read image: {type(error).__name__}")]
+        raise UnreadableImageError(f"cannot read {path.name}: {type(error).__name__}") from error
