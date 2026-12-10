@@ -1,6 +1,8 @@
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from style_check.checks import UnreadableImageError, check_file
 from style_check.synth import make_image
@@ -61,4 +63,24 @@ def test_another_format_with_a_jpg_name_is_never_decoded(tmp_path: Path, fmt: st
 def test_the_expected_formats_still_open(tmp_path: Path, fmt: str, name: str) -> None:
     path = tmp_path / name
     path.write_bytes(make_image(1024, icc=True, gps=False, fmt=fmt))
+    assert all(v.passed for v in check_file(path))
+
+
+def test_an_eps_file_with_a_jpg_name_never_reaches_ghostscript(tmp_path: Path) -> None:
+    path = tmp_path / "disguised.jpg"
+    path.write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EndComments\n")
+    with pytest.raises(UnreadableImageError, match="disguised.jpg: UnidentifiedImageError"):
+        check_file(path)
+
+
+def test_a_phone_style_multi_picture_jpeg_still_opens(tmp_path: Path) -> None:
+    frames = [Image.open(BytesIO(make_image(1024, icc=True, gps=False))) for _ in range(2)]
+    path = tmp_path / "phone.jpg"
+    frames[0].save(
+        path,
+        format="MPO",
+        save_all=True,
+        append_images=frames[1:],
+        icc_profile=frames[0].info["icc_profile"],
+    )
     assert all(v.passed for v in check_file(path))

@@ -44,7 +44,8 @@ class ImageTooLargeError(ValueError):
     """The image has more pixels than is safe to decode (a possible decompression bomb)."""
 
 
-# Only these decoders ever run, whatever a file's name or content claims.
+# Only these readers ever run, whatever a file's name or content claims (a multi-picture
+# JPEG from a phone opens through the JPEG reader).
 ALLOWED_FORMATS = ("JPEG", "PNG", "TIFF")
 
 
