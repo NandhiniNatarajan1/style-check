@@ -40,11 +40,19 @@ class UnreadableImageError(Exception):
     """The file is not an image this tool can read. Raised, never turned into a default."""
 
 
+class ImageTooLargeError(ValueError):
+    """The image has more pixels than is safe to decode (a possible decompression bomb)."""
+
+
 def check_file(path: Path) -> list[Verdict]:
-    """Run every check. An unreadable file raises UnreadableImageError."""
+    """Run every check. An unreadable or unsafely large file raises UnreadableImageError."""
     try:
         with Image.open(path) as image:
+            pixels = image.width * image.height
+            limit = Image.MAX_IMAGE_PIXELS
+            if limit is not None and pixels > limit:
+                raise ImageTooLargeError(f"{pixels} pixels, limit {limit}")
             image.load()
             return [check_resolution(image), check_color_profile(image), check_no_location(image)]
-    except (OSError, UnidentifiedImageError, ValueError) as error:
+    except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError) as error:
         raise UnreadableImageError(f"cannot read {path.name}: {type(error).__name__}") from error

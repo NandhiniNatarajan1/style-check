@@ -1,0 +1,2 @@
+# Approved exceptions to the no-silent-fallback guard. Each line: key | reason. Owner-approved only.
+src/style_check/report.py::_check_one#0:44790e77 | an unreadable image becomes an explicit FAIL line in the report, so it is never skipped (issue 17, approved by the owner 2026-12-10)
