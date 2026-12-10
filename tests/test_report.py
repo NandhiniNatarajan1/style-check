@@ -85,6 +85,13 @@ def test_an_image_too_large_to_decode_safely_is_a_failure(
     assert report.lines == [f"huge.jpg: FAIL (cannot read: {cause})"]
 
 
+def test_a_file_in_another_format_is_a_failure(tmp_path: Path) -> None:
+    (tmp_path / "disguised.jpg").write_bytes(make_image(1024, icc=True, gps=False, fmt="BMP"))
+    report = build_report(tmp_path)
+    assert report.exit_code == 1
+    assert report.lines == ["disguised.jpg: FAIL (cannot read: UnidentifiedImageError)"]
+
+
 def test_a_broken_link_named_like_an_image_is_a_failure_not_dropped(tmp_path: Path) -> None:
     add(tmp_path, "good.jpg")
     (tmp_path / "gone.png").symlink_to(tmp_path / "does-not-exist.png")

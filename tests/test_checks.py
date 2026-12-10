@@ -47,3 +47,18 @@ def test_location_is_detected_in_png_too(tmp_path: Path) -> None:
     path = tmp_path / "x.png"
     path.write_bytes(make_image(1024, True, True, "PNG"))
     assert {v.name: v.passed for v in check_file(path)}["location_stripped"] is False
+
+
+@pytest.mark.parametrize("fmt", ["BMP", "GIF", "WEBP"])
+def test_another_format_with_a_jpg_name_is_never_decoded(tmp_path: Path, fmt: str) -> None:
+    path = tmp_path / "disguised.jpg"
+    path.write_bytes(make_image(1024, icc=True, gps=False, fmt=fmt))
+    with pytest.raises(UnreadableImageError, match="disguised.jpg: UnidentifiedImageError"):
+        check_file(path)
+
+
+@pytest.mark.parametrize(("fmt", "name"), [("JPEG", "a.jpg"), ("PNG", "a.png"), ("TIFF", "a.tif")])
+def test_the_expected_formats_still_open(tmp_path: Path, fmt: str, name: str) -> None:
+    path = tmp_path / name
+    path.write_bytes(make_image(1024, icc=True, gps=False, fmt=fmt))
+    assert all(v.passed for v in check_file(path))
