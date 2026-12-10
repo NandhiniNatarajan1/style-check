@@ -1,0 +1,68 @@
+"""Folder report: run the image checks on every image directly in a folder."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from style_check.checks import UnreadableImageError, check_file
+
+IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff"})
+
+
+class FolderError(Exception):
+    """The folder cannot be reported on: it is missing, not a folder, or holds no images."""
+
+
+@dataclass(frozen=True)
+class Report:
+    lines: list[str]
+    summary: str
+    exit_code: int
+
+
+def safe_name(name: str) -> str:
+    """A file name that cannot fake report lines or send control codes to the terminal."""
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in name
+    )
+
+
+def _check_one(path: Path, name: str) -> tuple[bool, str]:
+    """One report line. An unreadable image becomes an explicit FAIL line so it is never skipped."""
+    if not path.is_file():
+        return False, f"{name}: FAIL (not a regular file: a broken link or a special file)"
+    try:
+        verdicts = check_file(path)
+    except UnreadableImageError as error:
+        cause = type(error.__cause__).__name__ if error.__cause__ else "unknown"
+        return False, f"{name}: FAIL (cannot read: {cause})"
+    passed = all(v.passed for v in verdicts)
+    parts = [f"{v.name}: PASS" if v.passed else f"{v.name}: FAIL ({v.detail})" for v in verdicts]
+    return passed, f"{name}: {'PASS' if passed else 'FAIL'} - " + "; ".join(parts)
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def build_report(folder: Path) -> Report:
+    """Check every image directly in `folder` (subfolders are not searched)."""
+    if not folder.exists():
+        raise FolderError(f"{folder} does not exist")
+    if not folder.is_dir():
+        raise FolderError(f"{folder} is not a folder")
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError as error:
+        raise FolderError(f"cannot list {folder}: {type(error).__name__}") from error
+    entries = [p for p in entries if not p.is_dir()]
+    images = [p for p in entries if p.suffix.lower() in IMAGE_SUFFIXES]
+    if not images:
+        raise FolderError(f"no images in {folder} (looked for {', '.join(sorted(IMAGE_SUFFIXES))})")
+    results = [_check_one(p, safe_name(p.name)) for p in images]
+    passed = sum(1 for ok, _ in results if ok)
+    failed = len(results) - passed
+    summary = (
+        f"{_plural(len(images), 'image')} checked: {passed} passed, {failed} failed, "
+        f"{len(entries) - len(images)} skipped (subfolders not searched)"
+    )
+    return Report([line for _, line in results], summary, 0 if failed == 0 else 1)

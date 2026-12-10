@@ -91,15 +91,19 @@ def _key_for(repo: Path) -> str:
 def test_an_allowlisted_handler_is_accepted(tmp_path: Path) -> None:
     repo = _with_module(tmp_path, SWALLOWERS["handler that only passes"])
     allowlist = repo / "scripts" / "fallback_allowlist.txt"
+    existing = (
+        allowlist.read_text() if allowlist.exists() else ""
+    )  # the repo's own approved entries
     key = _key_for(repo)
-    allowlist.write_text(f"{key} | the optional dependency may be missing\n")
+    allowlist.write_text(existing + f"{key} | the optional dependency may be missing\n")
     assert guard.run(repo) == []
-    allowlist.write_text(f"{key}\n")
+    allowlist.write_text(existing + f"{key}\n")
     assert any("needs a real reason" in problem for problem in guard.run(repo))
-    allowlist.write_text(f"{key} | short\n")
+    allowlist.write_text(existing + f"{key} | short\n")
     assert any("needs a real reason" in problem for problem in guard.run(repo))
     allowlist.write_text(
-        f"{key} | the optional dependency may be missing\nsrc/x.py::g#0:00000000 | stale entry\n"
+        existing
+        + f"{key} | the optional dependency may be missing\nsrc/x.py::g#0:00000000 | stale entry\n"
     )
     assert any("stale entry" in problem for problem in guard.run(repo))
 
