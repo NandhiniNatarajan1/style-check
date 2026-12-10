@@ -22,6 +22,6 @@ test:
 	$(UV) run --locked pytest -q
 
 # Full evals run on demand on your Mac, never inside the hook.
-# No eval set exists yet, so this fails on purpose instead of reporting a false pass.
+# The synthetic eval: labels come from how each image is made, and it fails below 100%.
 eval:
-	@echo "No eval set yet. This target will run the labeled-set eval once it exists."; exit 1
+	PYTHONPATH=src $(UV) run --locked python scripts/eval.py
