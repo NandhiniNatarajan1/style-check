@@ -44,10 +44,15 @@ class ImageTooLargeError(ValueError):
     """The image has more pixels than is safe to decode (a possible decompression bomb)."""
 
 
+# Only these readers ever run, whatever a file's name or content claims (a multi-picture
+# JPEG from a phone opens through the JPEG reader).
+ALLOWED_FORMATS = ("JPEG", "PNG", "TIFF")
+
+
 def check_file(path: Path) -> list[Verdict]:
     """Run every check. An unreadable or unsafely large file raises UnreadableImageError."""
     try:
-        with Image.open(path) as image:
+        with Image.open(path, formats=ALLOWED_FORMATS) as image:
             pixels = image.width * image.height
             limit = Image.MAX_IMAGE_PIXELS
             if limit is not None and pixels > limit:
