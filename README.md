@@ -12,3 +12,7 @@ Rules: shortest side at least 1024 px, an embedded ICC color profile, no GPS loc
 
 Eval: `PYTHONPATH=src uv run python scripts/eval.py` builds 97 synthetic cases whose expected results come from how each image was generated, not from the checker, and requires 100%.
 The `make eval` target still says "no eval set yet"; pointing it at `scripts/eval.py` is a Makefile change, so a human makes it.
+
+## How changes get in
+
+Agents open pull requests as the workshop bot. Every pull request needs the owner's approval before it merges.
