@@ -1,8 +1,6 @@
 """Tests for the fingerprint reference, scoring, leave-one-out and its command line."""
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -14,12 +12,11 @@ from style_check.fingerprint import (
     fit,
     leave_one_out,
     load_samples,
+    main,
     measure,
     score,
 )
 from style_check.synth import blocks, cartoon, hatching, sample_folder, save
-
-SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 def test_fit_and_score_put_on_style_above_near_misses(tmp_path: Path) -> None:
@@ -69,6 +66,8 @@ def test_reference_round_trips_through_json(tmp_path: Path) -> None:
         '{"version": 1, "mean": [0, 0, NaN], "sd": [1, 1, 1], "on": [0, 0, 0], "near": [1, 1, 1]}',
         '{"version": 1, "mean": [0, 0, 0], "sd": [1, 1, 1], "on": [0, 0, 0], "near": [0, 0, 0]}',
         '{"version": true, "mean": [0, 0, 0], "sd": [1, 1, 1], "on": [0, 0, 0], "near": [1, 1, 1]}',
+        '{"version": 1, "mean": [0, 0, 1' + "0" * 400 + '], "sd": [1, 1, 1], "on": [0, 0, 0], '
+        '"near": [1, 1, 1]}',
     ],
 )
 def test_a_bad_reference_is_an_error_not_a_default(tmp_path: Path, text: str) -> None:
@@ -97,56 +96,40 @@ def test_samples_folder_needs_on_and_near(tmp_path: Path) -> None:
         load_samples(tmp_path)
 
 
-def command(module: str, *args: str) -> list[str]:
-    return [sys.executable, "-m", module, *args]
-
-
-def run(*args: str, module: str = "style_check.fingerprint") -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        command(module, *args),
-        capture_output=True,
-        text=True,
-        check=True,
-        env={"PYTHONPATH": str(SRC)},
-    )
-
-
-def run_failing(
-    *args: str, module: str = "style_check.fingerprint"
-) -> subprocess.CalledProcessError:
-    with pytest.raises(subprocess.CalledProcessError) as caught:
-        run(*args, module=module)
-    return caught.value
-
-
-def test_eval_prints_counts_and_no_file_names(tmp_path: Path) -> None:
+def test_eval_prints_counts_and_no_file_names(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     root = sample_folder(tmp_path / "samples")
-    done = run("eval", str(root))
-    assert "samples: 4 on, 8 near" in done.stdout
-    assert "leave-one-out: 12 of 12 correct (on 4 of 4, near 8 of 8)" in done.stdout
+    assert main(["eval", str(root)]) == 0
+    done = capsys.readouterr()
+    assert "samples: 4 on, 8 near" in done.out
+    assert "leave-one-out: 12 of 12 correct (on 4 of 4, near 8 of 8)" in done.out
     for name in ("o0", "h1", "c2", ".png", str(tmp_path)):
-        assert name not in done.stdout + done.stderr
+        assert name not in done.out + done.err
 
 
 def test_fit_writes_a_reference_the_report_can_use(tmp_path: Path) -> None:
-    root = sample_folder(tmp_path / "samples")
-    out = tmp_path / "ref.json"
-    run("fit", str(root), "--out", str(out))
+    root, out = sample_folder(tmp_path / "samples"), tmp_path / "ref.json"
+    assert main(["fit", str(root), "--out", str(out)]) == 0
     assert json.loads(out.read_text())["version"] == 1
     assert Reference.from_file(out) == fit(load_samples(root))
 
 
-def test_fit_refuses_to_write_inside_the_samples_folder(tmp_path: Path) -> None:
+@pytest.mark.parametrize("inside", [True, False])
+def test_command_errors_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], inside: bool
+) -> None:
     root = sample_folder(tmp_path / "samples")
-    done = run_failing("fit", str(root), "--out", str(root / "ref.json"))
-    assert done.returncode == 2
+    args = (
+        ["fit", str(root), "--out", str(root / "ref.json")]
+        if inside
+        else ["eval", str(tmp_path / "no")]
+    )
+    with pytest.raises(SystemExit) as caught:
+        main(args)
+    assert caught.value.code == 2
+    assert "fingerprint:" in capsys.readouterr().err
     assert not (root / "ref.json").exists()
-
-
-def test_cli_errors_exit_2(tmp_path: Path) -> None:
-    done = run_failing("eval", str(tmp_path / "nowhere"))
-    assert done.returncode == 2
-    assert "fingerprint:" in done.stderr
 
 
 def test_a_measure_that_never_varies_still_gives_a_usable_reference(tmp_path: Path) -> None:
@@ -162,3 +145,15 @@ def test_a_measure_that_never_varies_still_gives_a_usable_reference(tmp_path: Pa
     path.write_text(ref.to_json())
     assert Reference.from_file(path) == ref
     assert score(ref, Measures(0.45, 0.85, 0.3)) > 0.5
+
+
+def test_identical_classes_cannot_be_fitted() -> None:
+    same = [(label, Measures(0.1, 0.1, 0.0)) for label in ("on", "on", "near", "near")]
+    with pytest.raises(ValueError, match="cannot be told apart"):
+        fit(same)
+
+
+def test_a_score_that_is_not_a_number_is_an_error() -> None:
+    extreme = Reference((1e308, 0.0, 0.0), (1e-300, 1.0, 1.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    with pytest.raises(ValueError, match="not a finite score"):
+        score(extreme, Measures(0.5, 0.5, 0.5))

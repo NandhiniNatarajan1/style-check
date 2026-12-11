@@ -127,9 +127,15 @@ def _vector(data: dict[str, object], key: str) -> Vector:
         raise StyleReferenceError(f"'{key}' must be a list of {len(NAMES)} numbers")
     numbers: list[float] = []
     for item in value:
-        if isinstance(item, bool) or not isinstance(item, int | float) or not math.isfinite(item):
+        if isinstance(item, bool) or not isinstance(item, int | float):
             raise StyleReferenceError(f"'{key}' must be a list of {len(NAMES)} numbers")
-        numbers.append(float(item))
+        try:
+            number = float(item)
+        except OverflowError as error:
+            raise StyleReferenceError(f"'{key}' holds a number too large to use") from error
+        if not math.isfinite(number):
+            raise StyleReferenceError(f"'{key}' must be a list of {len(NAMES)} numbers")
+        numbers.append(number)
     return (numbers[0], numbers[1], numbers[2])
 
 
@@ -194,19 +200,20 @@ def fit(samples: list[Sample]) -> Reference:
         z = [_mean([(v[i] - mean[i]) / sd[i] for v in group]) for i in range(len(NAMES))]
         return (z[0], z[1], z[2])
 
-    return Reference(
-        (mean[0], mean[1], mean[2]),
-        (sd[0], sd[1], sd[2]),
-        centre(groups["on"]),
-        centre(groups["near"]),
-    )
+    on, near = centre(groups["on"]), centre(groups["near"])
+    if on == near:
+        raise ValueError("on-style and near-miss samples cannot be told apart by these measures")
+    return Reference((mean[0], mean[1], mean[2]), (sd[0], sd[1], sd[2]), on, near)
 
 
 def score(ref: Reference, measures: Measures) -> float:
     """1.0 at the on-style centre, 0.0 at the near-miss centre, 0.5 halfway between."""
     z = [(v - m) / s for v, m, s in zip(measures.vector(), ref.mean, ref.sd, strict=True)]
     to_on, to_near = math.dist(z, ref.on), math.dist(z, ref.near)
-    return to_near / (to_on + to_near)
+    result = to_near / (to_on + to_near)
+    if not math.isfinite(result):
+        raise ValueError("not a finite score: the reference holds unusable numbers")
+    return result
 
 
 def load_samples(root: Path) -> list[Sample]:
