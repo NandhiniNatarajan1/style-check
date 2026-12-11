@@ -2,6 +2,7 @@
 
 Each measure is a fraction from 0 to 1, taken after the paper colour is found and made white.
 `fit` writes a reference from labelled samples kept outside this repo; `eval` prints counts only.
+`python -m style_check FOLDER --style-ref REF.json` adds the score to the report as information.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ PINHOLE_FILTER = 3
 # The measures are fractions; spreads below one point are noise and would make a score explode.
 MIN_SPREAD = 0.01
 REF_VERSION = 1
+# Centres are in standardised units; with spreads of at least MIN_SPREAD they stay below 100.
+MAX_CENTRE = 1000.0
 NAMES = ("ink", "bold", "pinholes")
 LABELS = ("on", "near")
 
@@ -172,6 +175,12 @@ class Reference:
         )
         if min(ref.sd) <= 0:
             raise StyleReferenceError("'sd' must be above zero")
+        # Measures are fractions, so a reference outside these bounds was not made by fit, and
+        # it could push a score past what a float holds.
+        if not all(0 <= m <= 1 for m in ref.mean) or max(ref.sd) > 1:
+            raise StyleReferenceError("'mean' must be within 0 to 1 and 'sd' at most 1")
+        if max(abs(v) for v in ref.on + ref.near) > MAX_CENTRE:
+            raise StyleReferenceError(f"'on' and 'near' must be within {MAX_CENTRE} of zero")
         if ref.on == ref.near:
             raise StyleReferenceError("'on' and 'near' are the same, so nothing can be scored")
         return ref
@@ -224,7 +233,10 @@ def load_samples(root: Path) -> list[Sample]:
         if not folder.is_dir():
             raise ValueError(f"the samples folder needs '{LABELS[0]}' and '{LABELS[1]}' subfolders")
         for path in sorted(folder.iterdir()):
-            if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
+            # Hidden files include the "._" copies macOS leaves on external drives.
+            if path.name.startswith(".") or path.suffix.lower() not in IMAGE_SUFFIXES:
+                continue
+            if not path.is_file():
                 continue
             try:
                 with open_image(path) as image:
@@ -264,9 +276,12 @@ def _means_line(label: str, samples: list[Sample]) -> str:
 
 
 def write_reference(samples: list[Sample], root: Path, out: Path) -> None:
-    """Write the reference, never inside the samples folder (keeps it apart from the images)."""
-    if out.resolve().is_relative_to(root.resolve()):
+    """Write the reference, never inside the samples folder or a git repository."""
+    target = out.resolve()
+    if target.is_relative_to(root.resolve()):
         raise ValueError("write the reference outside the samples folder")
+    if any((folder / ".git").exists() for folder in target.parents):
+        raise ValueError("write the reference outside any git repository, so it is never committed")
     out.write_text(fit(samples).to_json(), encoding="utf-8")
 
 
