@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from style_check.checks import IMAGE_SUFFIXES, UnreadableImageError, check_file, open_image
-from style_check.fingerprint import Reference, measure, score
+from style_check.fingerprint import Reference, measure, score, shrunk
 
 
 class FolderError(Exception):
@@ -38,7 +38,7 @@ def _check_one(path: Path, name: str, style_ref: Reference | None) -> tuple[bool
         verdicts = check_file(path)
         if style_ref is not None:
             with open_image(path) as image:
-                pixels = image.copy()
+                pixels = shrunk(image).copy()
     except UnreadableImageError as error:
         cause = type(error.__cause__).__name__ if error.__cause__ else "unknown"
         return False, f"{name}: FAIL (cannot read: {cause})"

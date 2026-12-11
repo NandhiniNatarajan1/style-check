@@ -73,16 +73,21 @@ def _paper(image: Image.Image) -> tuple[int, int, int]:
 PREMULTIPLIED = {"La": "LA", "RGBa": "RGBA"}
 
 
+def shrunk(image: Image.Image) -> Image.Image:
+    """At most MAX_SIDE on the longest side; an image already that small is returned as is."""
+    if max(image.size) <= MAX_SIDE:
+        return image
+    scale = MAX_SIDE / max(image.size)
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    return image.resize(size, Image.Resampling.BICUBIC, reducing_gap=2.0)
+
+
 def _prepared(image: Image.Image) -> Image.Image:
     """Shrunk to at most MAX_SIDE first, so a huge image is never copied at full size, then RGB.
 
     Transparent areas are laid on white paper; converting them straight to RGB makes them black.
     """
-    small = image
-    if max(image.size) > MAX_SIDE:
-        scale = MAX_SIDE / max(image.size)
-        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
-        small = image.resize(size, Image.Resampling.BICUBIC, reducing_gap=2.0)
+    small = shrunk(image)
     if small.mode in ("I", "F") or small.mode.startswith("I;"):
         # 16-bit scans: converting straight to RGB clips everything above 255 to white.
         wide = small.convert("I")

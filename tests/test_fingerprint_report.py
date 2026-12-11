@@ -9,12 +9,14 @@ import pytest
 from PIL import Image
 
 from style_check.fingerprint import (
+    MAX_SIDE,
     Reference,
     StyleReferenceError,
     fit,
     ink_mask,
     load_samples,
     measure,
+    shrunk,
     write_reference,
 )
 from style_check.report import build_report
@@ -81,8 +83,29 @@ def test_a_scoring_error_is_not_reported_as_an_unreadable_image(
 
 
 @pytest.mark.parametrize("mode", Image.MODES)
-def test_every_image_mode_can_be_measured(mode: str) -> None:
+def test_every_image_mode_can_be_shrunk_and_measured(mode: str) -> None:
+    big = Image.new(mode, (MAX_SIDE * 2, MAX_SIDE + 1))
+    assert max(shrunk(big).size) == MAX_SIDE
+    measure(big)
     measure(Image.new(mode, (64, 64)))
+
+
+def test_the_report_never_copies_an_image_at_full_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = report_folder(tmp_path)
+    ref = fit(load_samples(sample_folder(tmp_path / "samples")))
+    sizes: list[tuple[int, int]] = []
+    real_copy = Image.Image.copy
+
+    def recording_copy(image: Image.Image) -> Image.Image:
+        sizes.append(image.size)
+        return real_copy(image)
+
+    monkeypatch.setattr(Image.Image, "copy", recording_copy)
+    build_report(folder, style_ref=ref)
+    assert sizes
+    assert max(max(size) for size in sizes) <= MAX_SIDE
 
 
 @pytest.mark.parametrize("mode", ["La", "RGBa"])
