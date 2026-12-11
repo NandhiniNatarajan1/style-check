@@ -70,6 +70,9 @@ def _paper(image: Image.Image) -> tuple[int, int, int]:
     return (max(levels[0], 1), max(levels[1], 1), max(levels[2], 1))
 
 
+PREMULTIPLIED = {"La": "LA", "RGBa": "RGBA"}
+
+
 def _prepared(image: Image.Image) -> Image.Image:
     """Shrunk to at most MAX_SIDE first, so a huge image is never copied at full size, then RGB.
 
@@ -86,6 +89,9 @@ def _prepared(image: Image.Image) -> Image.Image:
         top = wide.getextrema()[1]
         scale = 1 / 257 if isinstance(top, int | float) and top > 255 else 1.0
         small = wide.point(lambda v: v * scale, "L")
+    if small.mode in PREMULTIPLIED:
+        # Pillow cannot convert La to RGB, and RGBa to RGB drops the alpha, leaving paper black.
+        small = small.convert(PREMULTIPLIED[small.mode])
     if "A" in small.mode or "transparency" in small.info:
         paper = Image.new("RGBA", small.size, (255, 255, 255, 255))
         return Image.alpha_composite(paper, small.convert("RGBA")).convert("RGB")

@@ -6,12 +6,15 @@ import sys
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from style_check.fingerprint import (
     Reference,
     StyleReferenceError,
     fit,
+    ink_mask,
     load_samples,
+    measure,
     write_reference,
 )
 from style_check.report import build_report
@@ -74,6 +77,30 @@ def test_a_scoring_error_is_not_reported_as_an_unreadable_image(
 
     monkeypatch.setattr("style_check.report.score", broken_score)
     with pytest.raises(ValueError, match="scoring broke"):
+        build_report(folder, style_ref=ref)
+
+
+@pytest.mark.parametrize("mode", Image.MODES)
+def test_every_image_mode_can_be_measured(mode: str) -> None:
+    measure(Image.new(mode, (64, 64)))
+
+
+@pytest.mark.parametrize("mode", ["La", "RGBa"])
+def test_premultiplied_transparency_is_laid_on_white(mode: str) -> None:
+    assert ink_mask(Image.new(mode, (64, 64))).getextrema() == (0, 0)
+
+
+def test_a_measuring_error_is_not_reported_as_an_unreadable_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = report_folder(tmp_path)
+    ref = fit(load_samples(sample_folder(tmp_path / "samples")))
+
+    def broken_measure(*_: object) -> None:
+        raise ValueError("measuring broke")
+
+    monkeypatch.setattr("style_check.report.measure", broken_measure)
+    with pytest.raises(ValueError, match="measuring broke"):
         build_report(folder, style_ref=ref)
 
 
