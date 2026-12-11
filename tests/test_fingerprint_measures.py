@@ -1,0 +1,54 @@
+"""Tests for the fingerprint measures. Every image is drawn in the tests; none is real."""
+
+from PIL import Image, ImageDraw
+
+from style_check.fingerprint import MAX_SIDE, Measures, measure
+from style_check.synth import KRAFT, TINT, WHITE, blocks, cartoon, grainy, hatching
+
+
+def test_tinted_paper_is_not_ink() -> None:
+    white, tinted = measure(blocks(WHITE)), measure(blocks(TINT))
+    assert abs(white.ink - tinted.ink) < 0.02
+    assert abs(white.bold - tinted.bold) < 0.05
+    empty = measure(Image.new("RGB", (300, 300), TINT))
+    assert empty == Measures(ink=0.0, bold=0.0, pinholes=0.0)
+
+
+def test_dark_paper_is_removed_before_ink_is_found() -> None:
+    white, kraft = measure(blocks(WHITE)), measure(blocks(KRAFT))
+    assert abs(white.ink - kraft.ink) < 0.02
+    assert measure(Image.new("RGB", (300, 300), KRAFT)).ink == 0.0
+
+
+def test_coloured_paint_is_not_ink() -> None:
+    # Deep green and deep blue are below the ink limit by brightness, but not near-black.
+    drawing = measure(cartoon())
+    assert drawing.ink < 0.05  # only the thin outlines are ink
+    assert measure(blocks()).ink > 0.3
+
+
+def test_ink_rises_with_more_black() -> None:
+    small = Image.new("RGB", (400, 400), WHITE)
+    ImageDraw.Draw(small).rectangle((50, 50, 150, 150), fill=(0, 0, 0))
+    assert measure(small).ink < measure(blocks()).ink
+
+
+def test_solid_blocks_are_bolder_than_hatching() -> None:
+    assert measure(blocks()).bold > 0.7
+    assert measure(hatching()).bold < 0.1
+
+
+def test_grainy_strokes_have_more_pinholes_than_clean_ones() -> None:
+    assert measure(grainy()).pinholes > 0.1
+    assert measure(blocks()).pinholes < 0.02
+
+
+def test_large_images_are_measured_at_the_same_scale() -> None:
+    lines = Image.new("RGB", (MAX_SIDE, MAX_SIDE), WHITE)
+    draw = ImageDraw.Draw(lines)
+    for x in range(20, MAX_SIDE - 20, 16):
+        draw.line((x, 20, x, MAX_SIDE - 20), fill=(0, 0, 0), width=3)
+    small, large = measure(lines), measure(lines.resize((2048, 2048), Image.Resampling.NEAREST))
+    assert small.bold < 0.1
+    assert abs(small.ink - large.ink) < 0.02
+    assert abs(small.bold - large.bold) < 0.05
