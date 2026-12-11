@@ -1,5 +1,6 @@
 """Tests for the fingerprint measures. Every image is drawn in the tests; none is real."""
 
+import pytest
 from PIL import Image, ImageDraw
 
 from style_check.fingerprint import MAX_SIDE, Measures, measure
@@ -52,3 +53,27 @@ def test_large_images_are_measured_at_the_same_scale() -> None:
     assert small.bold < 0.1
     assert abs(small.ink - large.ink) < 0.02
     assert abs(small.bold - large.bold) < 0.05
+
+
+@pytest.mark.parametrize("paper", [WHITE, TINT, KRAFT])
+@pytest.mark.parametrize("share", [0.8, 0.95])
+def test_mostly_black_pictures_keep_their_ink(paper: tuple[int, int, int], share: float) -> None:
+    # A heavy woodcut or a white-line linocut: most of the picture is ink, some paper remains.
+    image = Image.new("RGB", (400, 400), (12, 10, 8))
+    side = round(400 * (1 - share) ** 0.5)
+    ImageDraw.Draw(image).rectangle((0, 0, side - 1, side - 1), fill=paper)
+    assert abs(measure(image).ink - share) < 0.03
+
+
+def test_a_transparent_background_is_paper_not_ink() -> None:
+    image = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+    ImageDraw.Draw(image).rectangle((100, 100, 199, 199), fill=(10, 10, 10, 255))
+    assert abs(measure(image).ink - 0.0625) < 0.01
+
+
+def test_a_huge_image_is_shrunk_before_it_is_converted() -> None:
+    big = Image.new("L", (6000, 6000), 255)
+    ImageDraw.Draw(big).rectangle((0, 0, 2999, 5999), fill=0)
+    assert abs(measure(big).ink - 0.5) < 0.02
+    palette = big.convert("P")
+    assert abs(measure(palette).ink - 0.5) < 0.02

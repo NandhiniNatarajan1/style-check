@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from PIL import Image, ImageChops, ImageFilter
 
 MAX_SIDE = 512
-# Brightest share of pixels taken as the paper, whatever its tint.
-PAPER_SHARE = 0.3
+# Brightest share of pixels taken as the paper, whatever its tint. Small, so a heavy woodcut
+# or white-line linocut, mostly ink with a little paper showing, still finds its paper.
+PAPER_SHARE = 0.02
 # A pixel is ink when every channel, after the paper is made white, is below this: near-black,
 # so coloured paint or crayon is not counted as ink.
 INK_MAX = 102
@@ -25,7 +26,7 @@ Vector = tuple[float, float, float]
 @dataclass(frozen=True)
 class Measures:
     ink: float  # share of the picture that is near-black ink
-    bold: float  # share of ink left after shaving 2 pixels off every edge
+    bold: float  # share of ink left after a 5 by 5 erosion (2 pixels off every edge)
     pinholes: float  # gaps inside the ink that a 3 pixel closing fills, relative to the ink
 
     def vector(self) -> Vector:
@@ -59,10 +60,25 @@ def _paper(image: Image.Image) -> tuple[int, int, int]:
     return (medians[0], medians[1], medians[2])
 
 
+def _prepared(image: Image.Image) -> Image.Image:
+    """Shrunk to at most MAX_SIDE first, so a huge image is never copied at full size, then RGB.
+
+    Transparent areas are laid on white paper; converting them straight to RGB makes them black.
+    """
+    small = image
+    if max(image.size) > MAX_SIDE:
+        scale = MAX_SIDE / max(image.size)
+        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        small = image.resize(size, Image.Resampling.BICUBIC, reducing_gap=2.0)
+    if "A" in small.mode or "transparency" in small.info:
+        paper = Image.new("RGBA", small.size, (255, 255, 255, 255))
+        return Image.alpha_composite(paper, small.convert("RGBA")).convert("RGB")
+    return small.convert("RGB")
+
+
 def ink_mask(image: Image.Image) -> Image.Image:
     """255 where the pixel is near-black ink once the paper colour is made white."""
-    rgb = image.convert("RGB")
-    rgb.thumbnail((MAX_SIDE, MAX_SIDE))
+    rgb = _prepared(image)
     paper = _paper(rgb)
     bands = [
         band.point([min(255, round(v * 255 / p)) for v in range(256)])
