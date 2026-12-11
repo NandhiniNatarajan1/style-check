@@ -1,7 +1,9 @@
 """Style fingerprint: a few explainable ink measurements of an illustration.
 
-Each measure is a fraction from 0 to 1, taken after the paper colour is found and made white.
+Ink and boldness are fractions from 0 to 1 and pinholes a ratio to the ink, all taken after the
+paper colour is found and made white.
 `fit` writes a reference from labelled samples kept outside this repo; `eval` prints counts only.
+`python -m style_check FOLDER --style-ref REF.json` adds the score to the report as information.
 """
 
 from __future__ import annotations
@@ -28,11 +30,15 @@ PAPER_MIN = 64
 INK_MAX = 102
 BOLD_FILTER = 5
 PINHOLE_FILTER = 3
-# The measures are fractions; spreads below one point are noise and would make a score explode.
+# Spreads below one point are noise and would make a score explode.
 MIN_SPREAD = 0.01
 REF_VERSION = 1
+# Centres are in standardised units; with spreads of at least MIN_SPREAD they stay below 100.
+MAX_CENTRE = 1000.0
 NAMES = ("ink", "bold", "pinholes")
 LABELS = ("on", "near")
+# The largest each measure can be: pinholes counts filled gaps per ink pixel on a shrunk image.
+MAX_MEASURE = (1.0, 1.0, float(MAX_SIDE * MAX_SIDE))
 
 Vector = tuple[float, float, float]
 
@@ -67,22 +73,33 @@ def _paper(image: Image.Image) -> tuple[int, int, int]:
     return (max(levels[0], 1), max(levels[1], 1), max(levels[2], 1))
 
 
+PREMULTIPLIED = {"La": "LA", "RGBa": "RGBA"}
+
+
+def shrunk(image: Image.Image) -> Image.Image:
+    """At most MAX_SIDE on the longest side; an image already that small is returned as is."""
+    if max(image.size) <= MAX_SIDE:
+        return image
+    scale = MAX_SIDE / max(image.size)
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    return image.resize(size, Image.Resampling.BICUBIC, reducing_gap=2.0)
+
+
 def _prepared(image: Image.Image) -> Image.Image:
     """Shrunk to at most MAX_SIDE first, so a huge image is never copied at full size, then RGB.
 
     Transparent areas are laid on white paper; converting them straight to RGB makes them black.
     """
-    small = image
-    if max(image.size) > MAX_SIDE:
-        scale = MAX_SIDE / max(image.size)
-        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
-        small = image.resize(size, Image.Resampling.BICUBIC, reducing_gap=2.0)
+    small = shrunk(image)
     if small.mode in ("I", "F") or small.mode.startswith("I;"):
         # 16-bit scans: converting straight to RGB clips everything above 255 to white.
         wide = small.convert("I")
         top = wide.getextrema()[1]
         scale = 1 / 257 if isinstance(top, int | float) and top > 255 else 1.0
         small = wide.point(lambda v: v * scale, "L")
+    if small.mode in PREMULTIPLIED:
+        # Pillow cannot convert La to RGB, and RGBa to RGB drops the alpha, leaving paper black.
+        small = small.convert(PREMULTIPLIED[small.mode])
     if "A" in small.mode or "transparency" in small.info:
         paper = Image.new("RGBA", small.size, (255, 255, 255, 255))
         return Image.alpha_composite(paper, small.convert("RGBA")).convert("RGB")
@@ -170,8 +187,15 @@ class Reference:
         ref = cls(
             _vector(data, "mean"), _vector(data, "sd"), _vector(data, "on"), _vector(data, "near")
         )
-        if min(ref.sd) <= 0:
-            raise StyleReferenceError("'sd' must be above zero")
+        if min(ref.sd) < MIN_SPREAD:
+            raise StyleReferenceError(f"'sd' must be at least {MIN_SPREAD}")
+        # Beyond what a measure can reach, the reference was not made by fit, and it could push
+        # a score past what a float holds.
+        bounds = zip(ref.mean, ref.sd, MAX_MEASURE, strict=True)
+        if not all(0 <= m <= top and s <= top for m, s, top in bounds):
+            raise StyleReferenceError(f"'mean' and 'sd' must be within 0 to {MAX_MEASURE}")
+        if max(abs(v) for v in ref.on + ref.near) > MAX_CENTRE:
+            raise StyleReferenceError(f"'on' and 'near' must be within {MAX_CENTRE} of zero")
         if ref.on == ref.near:
             raise StyleReferenceError("'on' and 'near' are the same, so nothing can be scored")
         return ref
@@ -224,7 +248,10 @@ def load_samples(root: Path) -> list[Sample]:
         if not folder.is_dir():
             raise ValueError(f"the samples folder needs '{LABELS[0]}' and '{LABELS[1]}' subfolders")
         for path in sorted(folder.iterdir()):
-            if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
+            # Hidden files include the "._" copies macOS leaves on external drives.
+            if path.name.startswith(".") or path.suffix.lower() not in IMAGE_SUFFIXES:
+                continue
+            if not path.is_file():
                 continue
             try:
                 with open_image(path) as image:
@@ -264,9 +291,12 @@ def _means_line(label: str, samples: list[Sample]) -> str:
 
 
 def write_reference(samples: list[Sample], root: Path, out: Path) -> None:
-    """Write the reference, never inside the samples folder (keeps it apart from the images)."""
-    if out.resolve().is_relative_to(root.resolve()):
+    """Write the reference, never inside the samples folder or a git repository."""
+    target = out.resolve()
+    if target.is_relative_to(root.resolve()):
         raise ValueError("write the reference outside the samples folder")
+    if any((folder / ".git").exists() for folder in target.parents):
+        raise ValueError("write the reference outside any git repository, so it is never committed")
     out.write_text(fit(samples).to_json(), encoding="utf-8")
 
 
