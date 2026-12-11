@@ -71,9 +71,38 @@ def test_a_transparent_background_is_paper_not_ink() -> None:
     assert abs(measure(image).ink - 0.0625) < 0.01
 
 
-def test_a_huge_image_is_shrunk_before_it_is_converted() -> None:
+def test_a_huge_image_is_shrunk_before_it_is_converted(monkeypatch: pytest.MonkeyPatch) -> None:
     big = Image.new("L", (6000, 6000), 255)
     ImageDraw.Draw(big).rectangle((0, 0, 2999, 5999), fill=0)
+    sizes: list[tuple[int, int]] = []
+    convert = Image.Image.convert
+
+    def recording(self: Image.Image, *args: object, **kwargs: object) -> Image.Image:
+        sizes.append(self.size)
+        return convert(self, *args, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(Image.Image, "convert", recording)
     assert abs(measure(big).ink - 0.5) < 0.02
-    palette = big.convert("P")
-    assert abs(measure(palette).ink - 0.5) < 0.02
+    assert sizes
+    assert max(max(size) for size in sizes) <= MAX_SIDE
+
+
+@pytest.mark.parametrize("paper_share", [0.0, 0.01])
+@pytest.mark.parametrize("black", [(0, 0, 0), (5, 5, 5)])
+def test_a_picture_with_almost_no_paper_is_almost_all_ink(
+    paper_share: float, black: tuple[int, int, int]
+) -> None:
+    image = Image.new("RGB", (400, 400), black)
+    side = round(400 * paper_share**0.5)
+    if side:
+        ImageDraw.Draw(image).rectangle((0, 0, side - 1, side - 1), fill=WHITE)
+    assert abs(measure(image).ink - (1 - paper_share)) < 0.01
+
+
+def test_sixteen_bit_greyscale_is_measured_like_eight_bit() -> None:
+    eight = blocks().convert("L")
+    sixteen = Image.eval(eight.convert("I"), lambda v: v * 257)
+    assert max(sixteen.getextrema()) > 255  # type: ignore[operator]
+    assert abs(measure(sixteen).ink - measure(eight).ink) < 0.01
+    stored_wide = eight.convert("I")  # 8-bit values held in a 32-bit mode
+    assert abs(measure(stored_wide).ink - measure(eight).ink) < 0.01

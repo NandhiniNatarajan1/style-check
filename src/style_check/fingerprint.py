@@ -10,9 +10,11 @@ from dataclasses import dataclass
 from PIL import Image, ImageChops, ImageFilter
 
 MAX_SIDE = 512
-# Brightest share of pixels taken as the paper, whatever its tint. Small, so a heavy woodcut
-# or white-line linocut, mostly ink with a little paper showing, still finds its paper.
-PAPER_SHARE = 0.02
+# The paper is the colour of the brightest 0.5% of pixels, whatever its tint. Small, so a heavy
+# woodcut or white-line linocut, mostly ink with a little paper showing, still finds its paper.
+PAPER_SHARE = 0.005
+# If even the brightest pixels are this dark, no paper is in view: the picture is all ink.
+PAPER_MIN = 64
 # A pixel is ink when every channel, after the paper is made white, is below this: near-black,
 # so coloured paint or crayon is not counted as ink.
 INK_MAX = 102
@@ -38,26 +40,19 @@ def _count(mask: Image.Image) -> int:
 
 
 def _paper(image: Image.Image) -> tuple[int, int, int]:
-    """The paper colour: the per-channel median of the brightest pixels."""
-    gray = image.convert("L")
-    hist = gray.histogram()
-    wanted, seen, cut = PAPER_SHARE * sum(hist), 0, 255
-    for level in range(255, -1, -1):
-        seen += hist[level]
-        if seen >= wanted:
-            cut = level
-            break
-    bright = gray.point([255 if v >= cut else 0 for v in range(256)])
-    medians = []
+    """The paper colour: per channel, the level that the brightest PAPER_SHARE of pixels reach."""
+    levels = []
     for band in image.split():
-        band_hist = band.histogram(mask=bright)
-        half, running = sum(band_hist) / 2, 0
-        for level, n in enumerate(band_hist):
-            running += n
-            if running >= half:
-                medians.append(max(level, 1))
+        hist = band.histogram()
+        wanted, seen = PAPER_SHARE * sum(hist), 0
+        for level in range(255, -1, -1):
+            seen += hist[level]
+            if seen >= wanted:
+                levels.append(level)
                 break
-    return (medians[0], medians[1], medians[2])
+    if max(levels) < PAPER_MIN:
+        return (255, 255, 255)
+    return (max(levels[0], 1), max(levels[1], 1), max(levels[2], 1))
 
 
 def _prepared(image: Image.Image) -> Image.Image:
@@ -70,6 +65,12 @@ def _prepared(image: Image.Image) -> Image.Image:
         scale = MAX_SIDE / max(image.size)
         size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
         small = image.resize(size, Image.Resampling.BICUBIC, reducing_gap=2.0)
+    if small.mode in ("I", "F") or small.mode.startswith("I;"):
+        # 16-bit scans: converting straight to RGB clips everything above 255 to white.
+        wide = small.convert("I")
+        top = wide.getextrema()[1]
+        scale = 1 / 257 if isinstance(top, int | float) and top > 255 else 1.0
+        small = wide.point(lambda v: v * scale, "L")
     if "A" in small.mode or "transparency" in small.info:
         paper = Image.new("RGBA", small.size, (255, 255, 255, 255))
         return Image.alpha_composite(paper, small.convert("RGBA")).convert("RGB")
