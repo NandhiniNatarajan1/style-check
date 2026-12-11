@@ -150,7 +150,9 @@ def test_the_command_refuses_a_bad_style_reference(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {"mean": [0.2, 0.3, 1.5]},
+        {"mean": [1.5, 0.3, 0.1]},
+        {"mean": [0.2, 0.3, MAX_SIDE**2 + 1]},
+        {"sd": [0.2, 0.3, MAX_SIDE**2 + 1]},
         {"mean": [-0.1, 0.3, 0.1]},
         {"sd": [0.2, 2.0, 0.1]},
         {"sd": [5e-324, 0.1, 0.1]},
@@ -164,6 +166,25 @@ def test_a_reference_fit_could_not_have_made_is_refused(tmp_path: Path, change: 
     path.write_text(json.dumps({**good, **change}))
     with pytest.raises(StyleReferenceError):
         Reference.from_file(path)
+
+
+def dotted(size: int) -> Image.Image:
+    """Grainy ink: one dot every other pixel, so pinholes are well above 1."""
+    image = Image.new("RGB", (size, size), "white")
+    for x in range(0, size, 2):
+        for y in range(0, size, 2):
+            image.putpixel((x, y), (0, 0, 0))
+    return image
+
+
+def test_a_reference_fit_writes_from_grainy_samples_loads(tmp_path: Path) -> None:
+    root = sample_folder(tmp_path / "samples")
+    for i in range(3):
+        save(dotted(200 + 20 * i), root / "near" / f"d{i}.png")
+    samples = load_samples(root)
+    assert max(m.pinholes for _, m in samples) > 1
+    write_reference(samples, root, tmp_path / "ref.json")
+    assert Reference.from_file(tmp_path / "ref.json") == fit(samples)
 
 
 def test_fit_refuses_to_write_inside_a_git_repository(tmp_path: Path) -> None:

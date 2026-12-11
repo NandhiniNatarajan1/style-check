@@ -1,6 +1,7 @@
 """Style fingerprint: a few explainable ink measurements of an illustration.
 
-Each measure is a fraction from 0 to 1, taken after the paper colour is found and made white.
+Ink and boldness are fractions from 0 to 1 and pinholes a ratio to the ink, all taken after the
+paper colour is found and made white.
 `fit` writes a reference from labelled samples kept outside this repo; `eval` prints counts only.
 `python -m style_check FOLDER --style-ref REF.json` adds the score to the report as information.
 """
@@ -29,13 +30,15 @@ PAPER_MIN = 64
 INK_MAX = 102
 BOLD_FILTER = 5
 PINHOLE_FILTER = 3
-# The measures are fractions; spreads below one point are noise and would make a score explode.
+# Spreads below one point are noise and would make a score explode.
 MIN_SPREAD = 0.01
 REF_VERSION = 1
 # Centres are in standardised units; with spreads of at least MIN_SPREAD they stay below 100.
 MAX_CENTRE = 1000.0
 NAMES = ("ink", "bold", "pinholes")
 LABELS = ("on", "near")
+# The largest each measure can be: pinholes counts filled gaps per ink pixel on a shrunk image.
+MAX_MEASURE = (1.0, 1.0, float(MAX_SIDE * MAX_SIDE))
 
 Vector = tuple[float, float, float]
 
@@ -186,10 +189,11 @@ class Reference:
         )
         if min(ref.sd) < MIN_SPREAD:
             raise StyleReferenceError(f"'sd' must be at least {MIN_SPREAD}")
-        # Measures are fractions, so a reference outside these bounds was not made by fit, and
-        # it could push a score past what a float holds.
-        if not all(0 <= m <= 1 for m in ref.mean) or max(ref.sd) > 1:
-            raise StyleReferenceError("'mean' must be within 0 to 1 and 'sd' at most 1")
+        # Beyond what a measure can reach, the reference was not made by fit, and it could push
+        # a score past what a float holds.
+        bounds = zip(ref.mean, ref.sd, MAX_MEASURE, strict=True)
+        if not all(0 <= m <= top and s <= top for m, s, top in bounds):
+            raise StyleReferenceError(f"'mean' and 'sd' must be within 0 to {MAX_MEASURE}")
         if max(abs(v) for v in ref.on + ref.near) > MAX_CENTRE:
             raise StyleReferenceError(f"'on' and 'near' must be within {MAX_CENTRE} of zero")
         if ref.on == ref.near:
