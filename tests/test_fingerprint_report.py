@@ -63,6 +63,20 @@ def test_an_unreadable_image_gets_no_score_and_still_fails(tmp_path: Path) -> No
     assert "broken.png: FAIL (cannot read: UnidentifiedImageError)" in lines
 
 
+def test_a_scoring_error_is_not_reported_as_an_unreadable_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = report_folder(tmp_path)
+    ref = fit(load_samples(sample_folder(tmp_path / "samples")))
+
+    def broken_score(*_: object) -> float:
+        raise ValueError("scoring broke")
+
+    monkeypatch.setattr("style_check.report.score", broken_score)
+    with pytest.raises(ValueError, match="scoring broke"):
+        build_report(folder, style_ref=ref)
+
+
 def test_the_command_takes_a_style_reference(tmp_path: Path) -> None:
     folder = report_folder(tmp_path)
     ref = tmp_path / "ref.json"
@@ -89,6 +103,8 @@ def test_the_command_refuses_a_bad_style_reference(tmp_path: Path) -> None:
         {"mean": [0.2, 0.3, 1.5]},
         {"mean": [-0.1, 0.3, 0.1]},
         {"sd": [0.2, 2.0, 0.1]},
+        {"sd": [5e-324, 0.1, 0.1]},
+        {"sd": [0.2, 0.009, 0.1]},
         {"on": [0, 0, 1e9]},
     ],
 )

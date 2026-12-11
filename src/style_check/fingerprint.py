@@ -173,8 +173,8 @@ class Reference:
         ref = cls(
             _vector(data, "mean"), _vector(data, "sd"), _vector(data, "on"), _vector(data, "near")
         )
-        if min(ref.sd) <= 0:
-            raise StyleReferenceError("'sd' must be above zero")
+        if min(ref.sd) < MIN_SPREAD:
+            raise StyleReferenceError(f"'sd' must be at least {MIN_SPREAD}")
         # Measures are fractions, so a reference outside these bounds was not made by fit, and
         # it could push a score past what a float holds.
         if not all(0 <= m <= 1 for m in ref.mean) or max(ref.sd) > 1:

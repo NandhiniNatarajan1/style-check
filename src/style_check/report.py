@@ -33,15 +33,19 @@ def _check_one(path: Path, name: str, style_ref: Reference | None) -> tuple[bool
     """
     if not path.is_file():
         return False, f"{name}: FAIL (not a regular file: a broken link or a special file)"
-    style = ""
+    measures = None
     try:
         verdicts = check_file(path)
         if style_ref is not None:
             with open_image(path) as image:
-                style = f"; style: {score(style_ref, measure(image)):.2f} (info)"
+                measures = measure(image)
     except UnreadableImageError as error:
         cause = type(error.__cause__).__name__ if error.__cause__ else "unknown"
         return False, f"{name}: FAIL (cannot read: {cause})"
+    # Scored outside the opener, which would report any error here as an unreadable image.
+    style = ""
+    if style_ref is not None and measures is not None:
+        style = f"; style: {score(style_ref, measures):.2f} (info)"
     passed = all(v.passed for v in verdicts)
     parts = [f"{v.name}: PASS" if v.passed else f"{v.name}: FAIL ({v.detail})" for v in verdicts]
     return passed, f"{name}: {'PASS' if passed else 'FAIL'} - " + "; ".join(parts) + style
