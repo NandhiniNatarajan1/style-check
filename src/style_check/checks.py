@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,8 +51,12 @@ class ImageTooLargeError(ValueError):
 ALLOWED_FORMATS = ("JPEG", "PNG", "TIFF")
 
 
-def check_file(path: Path) -> list[Verdict]:
-    """Run every check. An unreadable or unsafely large file raises UnreadableImageError."""
+IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff"})
+
+
+@contextmanager
+def open_image(path: Path) -> Iterator[Image.Image]:
+    """Open, size-check and fully load an image. Any failure raises UnreadableImageError."""
     try:
         with Image.open(path, formats=ALLOWED_FORMATS) as image:
             pixels = image.width * image.height
@@ -58,6 +64,12 @@ def check_file(path: Path) -> list[Verdict]:
             if limit is not None and pixels > limit:
                 raise ImageTooLargeError(f"{pixels} pixels, limit {limit}")
             image.load()
-            return [check_resolution(image), check_color_profile(image), check_no_location(image)]
+            yield image
     except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError) as error:
         raise UnreadableImageError(f"cannot read {path.name}: {type(error).__name__}") from error
+
+
+def check_file(path: Path) -> list[Verdict]:
+    """Run every check. An unreadable or unsafely large file raises UnreadableImageError."""
+    with open_image(path) as image:
+        return [check_resolution(image), check_color_profile(image), check_no_location(image)]

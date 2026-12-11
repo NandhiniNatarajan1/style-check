@@ -3,9 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from style_check.checks import UnreadableImageError, check_file
-
-IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff"})
+from style_check.checks import IMAGE_SUFFIXES, UnreadableImageError, check_file
 
 
 class FolderError(Exception):
