@@ -1,13 +1,21 @@
 """Style fingerprint: a few explainable ink measurements of an illustration.
 
 Each measure is a fraction from 0 to 1, taken after the paper colour is found and made white.
+`fit` writes a reference from labelled samples kept outside this repo; `eval` prints counts only.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+import math
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter
+
+from style_check.checks import IMAGE_SUFFIXES, UnreadableImageError, open_image
 
 MAX_SIDE = 512
 # The paper is the colour of the brightest 0.5% of pixels, whatever its tint. Small, so a heavy
@@ -20,7 +28,11 @@ PAPER_MIN = 64
 INK_MAX = 102
 BOLD_FILTER = 5
 PINHOLE_FILTER = 3
+# The measures are fractions; spreads below one point are noise and would make a score explode.
+MIN_SPREAD = 0.01
+REF_VERSION = 1
 NAMES = ("ink", "bold", "pinholes")
+LABELS = ("on", "near")
 
 Vector = tuple[float, float, float]
 
@@ -103,3 +115,190 @@ def measure(image: Image.Image) -> Measures:
         bold=_count(eroded) / n,
         pinholes=max(_count(closed) - n, 0) / n,
     )
+
+
+class StyleReferenceError(ValueError):
+    """The reference file is missing, unreadable or not a valid reference."""
+
+
+def _vector(data: dict[str, object], key: str) -> Vector:
+    value = data.get(key)
+    if not isinstance(value, list) or len(value) != len(NAMES):
+        raise StyleReferenceError(f"'{key}' must be a list of {len(NAMES)} numbers")
+    numbers: list[float] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int | float):
+            raise StyleReferenceError(f"'{key}' must be a list of {len(NAMES)} numbers")
+        try:
+            number = float(item)
+        except OverflowError as error:
+            raise StyleReferenceError(f"'{key}' holds a number too large to use") from error
+        if not math.isfinite(number):
+            raise StyleReferenceError(f"'{key}' must be a list of {len(NAMES)} numbers")
+        numbers.append(number)
+    return (numbers[0], numbers[1], numbers[2])
+
+
+@dataclass(frozen=True)
+class Reference:
+    mean: Vector
+    sd: Vector
+    on: Vector  # class centres, in standardised units
+    near: Vector
+
+    def to_json(self) -> str:
+        data = {"version": REF_VERSION, "mean": self.mean, "sd": self.sd}
+        return json.dumps({**data, "on": self.on, "near": self.near}, indent=2) + "\n"
+
+    @classmethod
+    def from_file(cls, path: Path) -> Reference:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            raise StyleReferenceError(f"cannot read {path}: {type(error).__name__}") from error
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise StyleReferenceError(f"{path} is not JSON") from error
+        if not isinstance(data, dict):
+            raise StyleReferenceError(f"{path} is not a style reference")
+        if set(data) != {"version", "mean", "sd", "on", "near"}:
+            raise StyleReferenceError(f"{path} must have exactly: version, mean, sd, on, near")
+        version = data["version"]
+        if isinstance(version, bool) or version != REF_VERSION:
+            raise StyleReferenceError(f"{path} is version {version!r}, need {REF_VERSION}")
+        ref = cls(
+            _vector(data, "mean"), _vector(data, "sd"), _vector(data, "on"), _vector(data, "near")
+        )
+        if min(ref.sd) <= 0:
+            raise StyleReferenceError("'sd' must be above zero")
+        if ref.on == ref.near:
+            raise StyleReferenceError("'on' and 'near' are the same, so nothing can be scored")
+        return ref
+
+
+Sample = tuple[str, Measures]
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
+
+
+def fit(samples: list[Sample]) -> Reference:
+    """Standardise each measure over all samples and keep the centre of each class."""
+    groups = {label: [m.vector() for lab, m in samples if lab == label] for label in LABELS}
+    if any(len(group) < 2 for group in groups.values()):
+        raise ValueError("need at least 2 on-style and 2 near-miss samples")
+    vectors = [m.vector() for _, m in samples]
+    mean = tuple(_mean([v[i] for v in vectors]) for i in range(len(NAMES)))
+    sd = tuple(
+        max(math.sqrt(_mean([(v[i] - mean[i]) ** 2 for v in vectors])), MIN_SPREAD)
+        for i in range(len(NAMES))
+    )
+
+    def centre(group: list[Vector]) -> Vector:
+        z = [_mean([(v[i] - mean[i]) / sd[i] for v in group]) for i in range(len(NAMES))]
+        return (z[0], z[1], z[2])
+
+    on, near = centre(groups["on"]), centre(groups["near"])
+    if on == near:
+        raise ValueError("on-style and near-miss samples cannot be told apart by these measures")
+    return Reference((mean[0], mean[1], mean[2]), (sd[0], sd[1], sd[2]), on, near)
+
+
+def score(ref: Reference, measures: Measures) -> float:
+    """1.0 at the on-style centre, 0.0 at the near-miss centre, 0.5 halfway between."""
+    z = [(v - m) / s for v, m, s in zip(measures.vector(), ref.mean, ref.sd, strict=True)]
+    to_on, to_near = math.dist(z, ref.on), math.dist(z, ref.near)
+    result = to_near / (to_on + to_near)
+    if not math.isfinite(result):
+        raise ValueError("not a finite score: the reference holds unusable numbers")
+    return result
+
+
+def load_samples(root: Path) -> list[Sample]:
+    """Measure every image in `root/on` and `root/near`. Errors never name a sample."""
+    samples: list[Sample] = []
+    for label in LABELS:
+        folder = root / label
+        if not folder.is_dir():
+            raise ValueError(f"the samples folder needs '{LABELS[0]}' and '{LABELS[1]}' subfolders")
+        for path in sorted(folder.iterdir()):
+            if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
+                continue
+            try:
+                with open_image(path) as image:
+                    samples.append((label, measure(image)))
+            except UnreadableImageError as error:
+                raise ValueError(f"an unreadable image in '{label}'") from error
+    return samples
+
+
+@dataclass(frozen=True)
+class LeaveOneOut:
+    on_correct: int
+    on_total: int
+    near_correct: int
+    near_total: int
+
+    @property
+    def correct(self) -> int:
+        return self.on_correct + self.near_correct
+
+
+def leave_one_out(samples: list[Sample]) -> LeaveOneOut:
+    """Score each sample with a reference fitted on all the others."""
+    hits = {label: 0 for label in LABELS}
+    for i, (label, measures) in enumerate(samples):
+        ref = fit(samples[:i] + samples[i + 1 :])
+        predicted = "on" if score(ref, measures) > 0.5 else "near"
+        hits[label] += predicted == label
+    totals = {label: sum(1 for lab, _ in samples if lab == label) for label in LABELS}
+    return LeaveOneOut(hits["on"], totals["on"], hits["near"], totals["near"])
+
+
+def _means_line(label: str, samples: list[Sample]) -> str:
+    vectors = [m.vector() for lab, m in samples if lab == label]
+    parts = [f"{name}={_mean([v[i] for v in vectors]):.2f}" for i, name in enumerate(NAMES)]
+    return f"{label} means: " + " ".join(parts)
+
+
+def write_reference(samples: list[Sample], root: Path, out: Path) -> None:
+    """Write the reference, never inside the samples folder (keeps it apart from the images)."""
+    if out.resolve().is_relative_to(root.resolve()):
+        raise ValueError("write the reference outside the samples folder")
+    out.write_text(fit(samples).to_json(), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="style_check.fingerprint", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    fit_cmd = commands.add_parser("fit", help="write a reference from labelled samples")
+    fit_cmd.add_argument("samples", type=Path, help="a folder with 'on' and 'near' subfolders")
+    fit_cmd.add_argument("--out", type=Path, required=True, help="where to write the reference")
+    eval_cmd = commands.add_parser("eval", help="leave-one-out counts; never prints file names")
+    eval_cmd.add_argument("samples", type=Path, help="a folder with 'on' and 'near' subfolders")
+    args = parser.parse_args(argv)
+    try:
+        samples = load_samples(args.samples)
+        if args.command == "fit":
+            write_reference(samples, args.samples, args.out)
+            print(f"reference written from {len(samples)} samples")
+            return 0
+        result = leave_one_out(samples)
+    except (ValueError, OSError) as error:
+        print(f"fingerprint: {error}", file=sys.stderr)
+        raise SystemExit(2) from error
+    print(f"samples: {result.on_total} on, {result.near_total} near")
+    print(
+        f"leave-one-out: {result.correct} of {result.on_total + result.near_total} correct "
+        f"(on {result.on_correct} of {result.on_total}, "
+        f"near {result.near_correct} of {result.near_total})"
+    )
+    for label in LABELS:
+        print(_means_line(label, samples))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

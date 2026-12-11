@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import random
+from pathlib import Path
 
 from PIL import Image, ImageCms, ImageDraw
 
@@ -77,3 +78,22 @@ def cartoon(paper: Colour = WHITE, size: int = 400) -> Image.Image:
     draw.ellipse(at(size, 40, 40, 360, 360), fill=(20, 110, 40), outline=(20, 20, 20), width=2)
     draw.rectangle(at(size, 120, 150, 280, 250), fill=(30, 40, 160), outline=(20, 20, 20), width=2)
     return image
+
+
+SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+
+def save(image: Image.Image, path: Path) -> Path:
+    """Save a drawing as PNG with an sRGB profile, so it passes the colour profile check."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path, icc_profile=SRGB)
+    return path
+
+
+def sample_folder(root: Path) -> Path:
+    """A labelled samples folder: bold drawings in `on`, hatching and cartoons in `near`."""
+    for i in range(4):
+        save(blocks(size=360 + 20 * i), root / "on" / f"o{i}.png")
+        save(hatching(size=360 + 20 * i), root / "near" / f"h{i}.png")
+        save(cartoon(size=360 + 20 * i), root / "near" / f"c{i}.png")
+    return root
